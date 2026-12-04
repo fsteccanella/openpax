@@ -13,7 +13,7 @@ import {
 } from "../state.js";
 import { ChevronIcon, formatDateShort } from "./chrome.js";
 
-export function PartyDatePicker() {
+export function PartyDatePicker({ dateLocked = false }: { dateLocked?: boolean }) {
   const cfg = config.value;
   if (!cfg) return null;
   const sizes: number[] = [];
@@ -41,59 +41,69 @@ export function PartyDatePicker() {
           </option>
         ))}
       </select>
-      <p class="fine larger">
-        {phone ? t("largerParty", { n: largest, phone }) : t("largerPartyNoPhone", { n: largest })}
-      </p>
+      {!dateLocked ? (
+        <p class="fine larger">
+          {phone
+            ? t("largerParty", { n: largest, phone })
+            : t("largerPartyNoPhone", { n: largest })}
+        </p>
+      ) : null}
 
-      <span class="label">
-        {t("date")}
-        {date.value ? <span class="value">{formatDateShort(date.value, locale.value)}</span> : null}
-      </span>
-      <div class="cal-head">
-        <button
-          type="button"
-          class="cal-nav"
-          aria-label={t("prevMonth")}
-          disabled={!canGoPrev}
-          onClick={() => void setMonth(addMonths(month.value, -1))}
-        >
-          <ChevronIcon dir="left" />
-        </button>
-        <strong>{formatMonth(month.value, locale.value)}</strong>
-        <button
-          type="button"
-          class="cal-nav"
-          aria-label={t("nextMonth")}
-          disabled={!canGoNext}
-          onClick={() => void setMonth(addMonths(month.value, 1))}
-        >
-          <ChevronIcon dir="right" />
-        </button>
-      </div>
-      <div class="cal">
-        {dict().weekdays.map((wd) => (
-          <div key={wd} class="wd">
-            {wd}
-          </div>
-        ))}
-        {grid.flat().map((d, i) =>
-          d ? (
+      {dateLocked ? null : (
+        <>
+          <span class="label">
+            {t("date")}
+            {date.value ? (
+              <span class="value">{formatDateShort(date.value, locale.value)}</span>
+            ) : null}
+          </span>
+          <div class="cal-head">
             <button
-              key={d}
               type="button"
-              class={`${openDates.value.has(d) ? "open" : ""} ${date.value === d ? "selected" : ""} ${today.value === d ? "today" : ""}`}
-              aria-pressed={date.value === d}
-              aria-current={today.value === d ? "date" : undefined}
-              disabled={d < today.value || d > maxDate || !openDates.value.has(d)}
-              onClick={() => void selectDate(d)}
+              class="cal-nav"
+              aria-label={t("prevMonth")}
+              disabled={!canGoPrev}
+              onClick={() => void setMonth(addMonths(month.value, -1))}
             >
-              {Number(d.slice(8, 10))}
+              <ChevronIcon dir="left" />
             </button>
-          ) : (
-            <div key={`e${i}`} />
-          ),
-        )}
-      </div>
+            <strong>{formatMonth(month.value, locale.value)}</strong>
+            <button
+              type="button"
+              class="cal-nav"
+              aria-label={t("nextMonth")}
+              disabled={!canGoNext}
+              onClick={() => void setMonth(addMonths(month.value, 1))}
+            >
+              <ChevronIcon dir="right" />
+            </button>
+          </div>
+          <div class="cal">
+            {dict().weekdays.map((wd) => (
+              <div key={wd} class="wd">
+                {wd}
+              </div>
+            ))}
+            {grid.flat().map((d, i) =>
+              d ? (
+                <button
+                  key={d}
+                  type="button"
+                  class={`${openDates.value.has(d) ? "open" : ""} ${date.value === d ? "selected" : ""} ${today.value === d ? "today" : ""}`}
+                  aria-pressed={date.value === d}
+                  aria-current={today.value === d ? "date" : undefined}
+                  disabled={d < today.value || d > maxDate || !openDates.value.has(d)}
+                  onClick={() => void selectDate(d)}
+                >
+                  {Number(d.slice(8, 10))}
+                </button>
+              ) : (
+                <div key={`e${i}`} />
+              ),
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }

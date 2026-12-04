@@ -8,34 +8,31 @@ import { PartyDatePicker } from "./components/party-date-picker.js";
 import { SlotGrid } from "./components/slot-grid.js";
 import { WaitlistDone, WaitlistForm } from "./components/waitlist-form.js";
 import { WaitlistPage } from "./components/waitlist-page.js";
+import { formatInstant } from "./dates.js";
 import { locale, setLocale, t } from "./i18n.js";
 import { scrollParentToTop } from "./resize.js";
+import type { Route } from "./route-parser.js";
 import {
   config,
   date,
   loadConfig,
   loadError,
+  loadSpecialEvent,
   partySize,
   result,
   selectedServiceName,
   selectedSlot,
+  specialEvent,
   step,
   waitlistResult,
 } from "./state.js";
 
-export interface Route {
-  slug: string;
-  token: string | null;
-  /** What the token in the URL refers to. */
-  tokenKind: "manage" | "waitlist" | "feedback";
-  embedded: boolean;
-  instanceId: string | null;
-  lang: string | null;
-}
-
 export function App({ route }: { route: Route }) {
   useEffect(() => {
-    if (!route.token) void loadConfig(route.slug, route.lang);
+    if (!route.token)
+      void (route.eventSlug
+        ? loadSpecialEvent(route.slug, route.eventSlug, route.lang)
+        : loadConfig(route.slug, route.lang));
     else if (route.lang) setLocale(route.lang);
   }, [route]);
 
@@ -69,6 +66,84 @@ export function App({ route }: { route: Route }) {
         <Loading />
       </div>
     );
+
+  if (route.eventSlug) {
+    const event = specialEvent.value;
+    if (!event)
+      return (
+        <div class={cls}>
+          <Loading />
+        </div>
+      );
+    const current =
+      step.value === "done" || step.value === "waitlist_done"
+        ? 4
+        : step.value === "details" || step.value === "waitlist"
+          ? 3
+          : selectedSlot.value
+            ? 2
+            : 1;
+    return (
+      <div class={cls}>
+        {step.value === "done" && result.value ? (
+          <Confirmation booking={result.value} hosted={!route.embedded} />
+        ) : step.value === "waitlist_done" && waitlistResult.value ? (
+          <WaitlistDone entry={waitlistResult.value} />
+        ) : step.value === "waitlist" ? (
+          <>
+            <Header title={event.name} locales={cfg.widget.locales} />
+            <Steps current={current} />
+            <WaitlistForm onDone={() => scrollParentToTop(route.instanceId)} />
+          </>
+        ) : step.value === "details" ? (
+          <>
+            <Header title={event.name} locales={cfg.widget.locales} />
+            <Steps current={current} />
+            <GuestForm onDone={() => scrollParentToTop(route.instanceId)} />
+          </>
+        ) : (
+          <>
+            <Header
+              title={event.name}
+              subtitle={cfg.restaurant.name}
+              locales={cfg.widget.locales}
+            />
+            <section class="special-event-intro">
+              {event.description ? <p>{event.description}</p> : null}
+              <p class="special-event-when">
+                {formatInstant(event.startsAt, cfg.restaurant.timezone, locale.value)} ·{" "}
+                {event.durationMinutes} min
+              </p>
+            </section>
+            <Steps current={current} />
+            <PartyDatePicker dateLocked />
+            <SlotGrid />
+            <div class="summary-bar">
+              <div class="summary-text">
+                <strong>
+                  {partySize.value === 1 ? t("guestsOne") : t("guestsMany", { n: partySize.value })}{" "}
+                  · {formatDateShort(event.date, locale.value)}
+                </strong>
+                <span>{selectedSlot.value?.startLocal ?? t("pickTime")}</span>
+              </div>
+              <button
+                type="button"
+                class="btn"
+                disabled={!selectedSlot.value}
+                onClick={() => {
+                  step.value = "details";
+                  scrollParentToTop(route.instanceId);
+                }}
+              >
+                {t("continue")}
+              </button>
+            </div>
+          </>
+        )}
+        <Footer />
+      </div>
+    );
+  }
 
   const current =
     step.value === "done" || step.value === "waitlist_done"

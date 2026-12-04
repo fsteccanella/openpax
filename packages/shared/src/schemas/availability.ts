@@ -19,6 +19,7 @@ export const UNAVAILABLE_REASONS = [
   "no_table",
   "room_closed",
   "not_a_slot",
+  "event_conflict",
 ] as const;
 export const unavailableReasonSchema = z.enum(UNAVAILABLE_REASONS);
 
@@ -26,6 +27,7 @@ export const availabilityQuerySchema = z.object({
   date: localDateSchema,
   partySize: z.coerce.number().pipe(partySizeSchema),
   areaId: idSchema.optional(),
+  serviceId: idSchema.optional(),
 });
 export type AvailabilityQuery = z.infer<typeof availabilityQuerySchema>;
 

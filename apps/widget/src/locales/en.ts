@@ -81,6 +81,7 @@ export const en: Dictionary = {
     room_closed: "Room closed",
     party_too_large: "Party too large",
     party_too_small: "Party too small",
+    event_conflict: "Time reserved for a special event",
   },
   weekdays: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
   prevMonth: "Previous month",

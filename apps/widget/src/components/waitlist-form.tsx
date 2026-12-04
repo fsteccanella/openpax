@@ -7,10 +7,12 @@ import {
   availability,
   config,
   date,
+  eventServiceId,
   guest,
   partySize,
   reset,
   slug,
+  specialEvent,
   step,
   waitlistResult,
 } from "../state.js";
@@ -36,9 +38,12 @@ export function WaitlistForm({ onDone }: { onDone: () => void }) {
     error.value = null;
     try {
       waitlistResult.value = await api.joinWaitlist(slug.value, {
-        serviceDate: date.value,
+        serviceDate: specialEvent.value?.date ?? date.value,
+        ...(eventServiceId.value
+          ? { serviceId: eventServiceId.value, preferredTime: specialEvent.value?.startTime }
+          : {}),
         partySize: partySize.value,
-        preferredTime: preferredTime.value || null,
+        ...(!eventServiceId.value ? { preferredTime: preferredTime.value || null } : {}),
         guest: { name: g.name, email: g.email, phone: g.phone || undefined, locale: locale.value },
         notes: g.notes || undefined,
         marketingConsent: g.marketing,
@@ -80,24 +85,32 @@ export function WaitlistForm({ onDone }: { onDone: () => void }) {
             {partySize.value === 1 ? t("guestsOne") : t("guestsMany", { n: partySize.value })}
           </strong>
         </div>
+        {specialEvent.value ? (
+          <div>
+            <span>{t("time")}</span>
+            <strong>{specialEvent.value.startTime}</strong>
+          </div>
+        ) : null}
       </div>
-      <div class="field">
-        <label for="openpax-wl-time">{t("waitlist.preferredTime")}</label>
-        <select
-          id="openpax-wl-time"
-          value={preferredTime.value}
-          onChange={(e) => {
-            preferredTime.value = (e.target as HTMLSelectElement).value;
-          }}
-        >
-          <option value="">{t("waitlist.anyTime")}</option>
-          {times.map((time) => (
-            <option key={time} value={time}>
-              {time}
-            </option>
-          ))}
-        </select>
-      </div>
+      {!eventServiceId.value ? (
+        <div class="field">
+          <label for="openpax-wl-time">{t("waitlist.preferredTime")}</label>
+          <select
+            id="openpax-wl-time"
+            value={preferredTime.value}
+            onChange={(e) => {
+              preferredTime.value = (e.target as HTMLSelectElement).value;
+            }}
+          >
+            <option value="">{t("waitlist.anyTime")}</option>
+            {times.map((time) => (
+              <option key={time} value={time}>
+                {time}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       <div class="field">
         <label for="openpax-wl-name">{t("name")}</label>
         <input

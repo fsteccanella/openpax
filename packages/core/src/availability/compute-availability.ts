@@ -58,6 +58,15 @@ export function computeAvailability(input: AvailabilityInput): AvailabilityResul
         serviceParty ??
         checkSlotTiming(candidate.startsAt, input.now, input.policy);
       let remainingCovers: number | null = null;
+      if (
+        input.eventIntervals?.some(
+          (event) =>
+            event.serviceId !== service.id &&
+            candidate.startsAt < event.endsAt &&
+            candidate.endsAt > event.startsAt,
+        )
+      )
+        reason = "event_conflict";
 
       const capacity = evaluateCapacity(
         candidate,

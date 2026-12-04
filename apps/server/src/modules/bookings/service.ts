@@ -10,6 +10,8 @@ import {
   freeTables,
   instantToLocal,
   isActiveStatus,
+  localToInstant,
+  parseLocalTime,
   SlotUnavailableError,
   transition,
   usableTables,
@@ -22,6 +24,7 @@ import {
   bookingPolicy,
   bookingTable,
   customer,
+  restaurant,
   service,
 } from "@openpax/db";
 import type {
@@ -50,7 +53,7 @@ import { emitEvent } from "../../events/outbox.js";
 import { writeAudit } from "../../lib/audit.js";
 import { upsertCustomer } from "../../lib/customers.js";
 import { ApiError } from "../../lib/errors.js";
-import { lockServiceDates, uniqueViolation } from "../../lib/locks.js";
+import { lockRestaurantCalendar, lockServiceDates, uniqueViolation } from "../../lib/locks.js";
 import { normalizePhone } from "../../lib/phone.js";
 import { newConfirmationCode, newToken } from "../../lib/random.js";
 import { findRestaurantById } from "../../lib/restaurant-lookup.js";
@@ -61,6 +64,7 @@ import {
   toPaymentDto,
   toPublicPaymentDto,
 } from "../payments/index.js";
+import { assertEventBookingInterval, eventForService } from "../special-events/index.js";
 
 type BookingRow = typeof booking.$inferSelect;
 type CustomerRow = typeof customer.$inferSelect;
@@ -463,15 +467,13 @@ export async function createBooking(
   if (p.actor.type === "guest" && !email && !phone)
     throw ApiError.badRequest("contact_required", "An email address or a phone number is required");
 
-  const localDate = instantToLocal(p.startsAt, r.timezone).date;
-  const candidateDates = [localDate, addDaysToLocalDate(localDate, -1)];
   // online bookings may have to pay a deposit (or save a card) before they count as confirmed
   const requirement =
     p.actor.type === "guest" && !p.forceConfirmed
       ? await requirementFor(ctx, r, { partySize: p.partySize, source: p.source })
       : null;
 
-  const created = await insertBooking(ctx, r, p, phone, candidateDates, localDate, requirement);
+  const created = await insertBooking(ctx, r, p, phone, requirement);
   if ("existingId" in created) return getBookingWithRelations(ctx.db, r.id, created.existingId);
 
   if (requirement) {
@@ -515,20 +517,36 @@ async function insertBooking(
   r: RestaurantRow,
   p: CreateBookingParams,
   phone: string | null,
-  candidateDates: string[],
-  localDate: string,
   requirement: Awaited<ReturnType<typeof requirementFor>> | null,
 ): Promise<BookingRow | { existingId: string }> {
   try {
     return await ctx.db.transaction(async (tx) => {
-      await lockServiceDates(tx, r.id, candidateDates);
+      await lockRestaurantCalendar(tx, r.id);
+      const [current] = await tx.select().from(restaurant).where(eq(restaurant.id, r.id)).limit(1);
+      if (!current) throw ApiError.notFound("Restaurant");
+      const authoritativeDate = instantToLocal(p.startsAt, current.timezone).date;
+      const authoritativeCandidates = [
+        authoritativeDate,
+        addDaysToLocalDate(authoritativeDate, -1),
+      ];
+      await lockServiceDates(tx, r.id, authoritativeCandidates);
       if (p.idempotencyKey) {
         const hit = await findByIdempotencyKey(tx, r.id, p.idempotencyKey);
         if (hit) return { existingId: hit };
       }
       const id = randomUUID();
       if (p.onLocked) await p.onLocked(tx, { id });
-      return insertBookingLocked(tx, ctx, r, p, id, phone, candidateDates, localDate, requirement);
+      return insertBookingLocked(
+        tx,
+        ctx,
+        current,
+        p,
+        id,
+        phone,
+        authoritativeCandidates,
+        authoritativeDate,
+        requirement,
+      );
     });
   } catch (error) {
     // the same key landed on another date (different lock): the first attempt won
@@ -558,6 +576,7 @@ async function insertBookingLocked(
   for (const date of candidateDates) {
     const loaded = await loadAvailabilityInput(tx, ctx, r, {
       date,
+      serviceId: p.serviceId,
       partySize: p.partySize,
       areaId: p.areaId ?? null,
       // the online rules are for guests booking on their own; staff (and an
@@ -580,6 +599,8 @@ async function insertBookingLocked(
   }
 
   if (!endsAt) {
+    if (lastReason === "event_conflict")
+      throw ApiError.conflict("event_conflict", "Event booking cannot bypass its slot");
     if (!p.ignoreCapacity) throw new SlotUnavailableError(lastReason);
     // Staff override: keep the requested time and derive the end from the service duration.
     const [svc] = await tx
@@ -591,7 +612,17 @@ async function insertBookingLocked(
     endsAt = new Date(p.startsAt.getTime() + svc.durationMinutes * 60_000);
     const local = instantToLocal(p.startsAt, r.timezone);
     serviceDate = local.minutesOfDay < 6 * 60 ? addDaysToLocalDate(local.date, -1) : local.date;
+    const event = await eventForService(tx, r.id, p.serviceId);
+    if (event) {
+      serviceDate = event.date;
+      endsAt = localToInstant(
+        event.date,
+        parseLocalTime(event.startTime) + svc.durationMinutes,
+        r.timezone,
+      );
+    }
   }
+  await assertEventBookingInterval(tx, r, p.serviceId, p.startsAt, endsAt, serviceDate);
 
   const [policy] = await tx
     .select()
@@ -716,6 +747,9 @@ export async function applyBookingAction(
   p: ApplyActionParams,
 ): Promise<BookingWithRelations> {
   await ctx.db.transaction(async (tx) => {
+    await lockRestaurantCalendar(tx, r.id);
+    const [current] = await tx.select().from(restaurant).where(eq(restaurant.id, r.id)).limit(1);
+    if (!current) throw ApiError.notFound("Restaurant");
     const [row] = await tx
       .select()
       .from(booking)
@@ -731,8 +765,9 @@ export async function applyBookingAction(
       // Re-check capacity before letting a cancelled or completed booking back
       // in: another party may have taken its covers, its table or its room meanwhile.
       await lockServiceDates(tx, r.id, [row.serviceDate]);
-      const loaded = await loadAvailabilityInput(tx, ctx, r, {
+      const loaded = await loadAvailabilityInput(tx, ctx, current, {
         date: row.serviceDate,
+        serviceId: row.serviceId,
         partySize: row.partySize,
         areaId: row.areaId,
         staff: true,
@@ -743,6 +778,16 @@ export async function applyBookingAction(
         startsAt: row.startsAt,
         partySize: row.partySize,
       });
+      await assertEventBookingInterval(
+        tx,
+        current,
+        row.serviceId,
+        row.startsAt,
+        row.endsAt,
+        row.serviceDate,
+      );
+      if (!verdict.ok && verdict.reason === "event_conflict")
+        throw ApiError.conflict("event_conflict", "Booking overlaps a published event");
       if (!verdict.ok && CAPACITY_REASONS.has(verdict.reason))
         throw new SlotUnavailableError(verdict.reason);
     }
@@ -923,6 +968,9 @@ export async function updateBooking(
   modifiedBy?: string | null,
 ): Promise<BookingWithRelations> {
   await ctx.db.transaction(async (tx) => {
+    await lockRestaurantCalendar(tx, r.id);
+    const [current] = await tx.select().from(restaurant).where(eq(restaurant.id, r.id)).limit(1);
+    if (!current) throw ApiError.notFound("Restaurant");
     const [row] = await tx
       .select()
       .from(booking)
@@ -947,14 +995,15 @@ export async function updateBooking(
     let serviceDate = row.serviceDate;
     let floor: AvailabilityInput | null = null;
     if (timingChanged) {
-      const localDate = instantToLocal(startsAt, r.timezone).date;
+      const localDate = instantToLocal(startsAt, current.timezone).date;
       const candidates = [localDate, addDaysToLocalDate(localDate, -1)];
       await lockServiceDates(tx, r.id, [...candidates, row.serviceDate]);
       let ok = false;
       let lastReason = "not_a_slot";
       for (const date of candidates) {
-        const loaded = await loadAvailabilityInput(tx, ctx, r, {
+        const loaded = await loadAvailabilityInput(tx, ctx, current, {
           date,
+          serviceId,
           partySize,
           areaId,
           excludeBookingId: row.id,
@@ -972,12 +1021,24 @@ export async function updateBooking(
         if (verdict.reason !== "not_a_slot") break;
       }
       if (!ok) {
+        if (lastReason === "event_conflict")
+          throw ApiError.conflict("event_conflict", "Event booking cannot bypass its slot");
         if (!input.ignoreCapacity) throw new SlotUnavailableError(lastReason);
         const [svc] = await tx.select().from(service).where(eq(service.id, serviceId)).limit(1);
         if (!svc) throw ApiError.notFound("Service");
         endsAt = new Date(startsAt.getTime() + svc.durationMinutes * 60_000);
-        serviceDate = instantToLocal(startsAt, r.timezone).date;
+        serviceDate = instantToLocal(startsAt, current.timezone).date;
+        const event = await eventForService(tx, r.id, serviceId);
+        if (event) {
+          serviceDate = event.date;
+          endsAt = localToInstant(
+            event.date,
+            parseLocalTime(event.startTime) + svc.durationMinutes,
+            current.timezone,
+          );
+        }
       }
+      await assertEventBookingInterval(tx, current, serviceId, startsAt, endsAt, serviceDate);
       if (startsAt.getTime() !== row.startsAt.getTime()) changes.push("startsAt");
       if (partySize !== row.partySize) changes.push("partySize");
       if (serviceId !== row.serviceId) changes.push("serviceId");

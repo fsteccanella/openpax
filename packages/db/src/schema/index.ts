@@ -8,6 +8,7 @@ export * from "./operator.js";
 export * from "./payments.js";
 export * from "./restaurant.js";
 export * from "./service.js";
+export * from "./special-event.js";
 export * from "./system.js";
 export * from "./tables.js";
 export * from "./waitlist.js";

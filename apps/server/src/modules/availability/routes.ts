@@ -35,6 +35,7 @@ export function availabilityRoutes(app: OpenAPIHono<AppEnv>, ctx: AppContext) {
           date: q.date,
           partySize: q.partySize,
           areaId: q.areaId ?? null,
+          serviceId: q.serviceId,
         }),
         200,
       );
@@ -75,6 +76,7 @@ export function availabilityRoutes(app: OpenAPIHono<AppEnv>, ctx: AppContext) {
           date: q.date,
           partySize: q.partySize,
           areaId: q.areaId ?? null,
+          serviceId: q.serviceId,
           staff: true,
         }),
         200,

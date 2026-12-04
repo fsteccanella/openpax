@@ -8,7 +8,7 @@ import {
   type WaitlistStatus,
 } from "@openpax/core";
 import type { DbOrTx } from "@openpax/db";
-import { bookingPolicy, customer, service, waitlistEntry } from "@openpax/db";
+import { bookingPolicy, customer, restaurant, service, waitlistEntry } from "@openpax/db";
 import type { ListWaitlistQuery, PublicWaitlistEntryDto, WaitlistEntryDto } from "@openpax/shared";
 import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -17,10 +17,63 @@ import { emitEvent } from "../../events/outbox.js";
 import { writeAudit } from "../../lib/audit.js";
 import { type GuestIdentity, upsertCustomer } from "../../lib/customers.js";
 import { ApiError } from "../../lib/errors.js";
+import { lockRestaurantCalendar } from "../../lib/locks.js";
 import { normalizePhone } from "../../lib/phone.js";
 import { newToken } from "../../lib/random.js";
 import { findRestaurantById } from "../../lib/restaurant-lookup.js";
 import { loadAvailabilityInput } from "../availability/service.js";
+import { eventForService, eventInstants } from "../special-events/index.js";
+
+async function assertWaitlistService(db: DbOrTx, restaurantId: string, serviceId: string | null) {
+  if (!serviceId) return;
+  const [svc] = await db
+    .select({ id: service.id })
+    .from(service)
+    .where(and(eq(service.id, serviceId), eq(service.restaurantId, restaurantId)))
+    .limit(1);
+  if (!svc) throw ApiError.notFound("Service");
+}
+
+async function validateEventWaitlist(
+  db: DbOrTx,
+  r: RestaurantRow,
+  entry: { serviceId: string | null; serviceDate: string; preferredTime: string | null },
+  offeredServiceId?: string,
+  startsAt?: Date,
+) {
+  const event = entry.serviceId ? await eventForService(db, r.id, entry.serviceId) : undefined;
+  const offered = offeredServiceId ? await eventForService(db, r.id, offeredServiceId) : undefined;
+  if (event) {
+    if (
+      !event.published ||
+      entry.serviceDate !== event.date ||
+      (entry.preferredTime !== null && entry.preferredTime !== event.startTime) ||
+      (offeredServiceId && offeredServiceId !== event.serviceId)
+    )
+      throw ApiError.conflict("event_conflict", "Waitlist entry does not match the event");
+    if (startsAt) {
+      const [svc] = await db
+        .select({ durationMinutes: service.durationMinutes })
+        .from(service)
+        .where(eq(service.id, event.serviceId))
+        .limit(1);
+      if (
+        !svc ||
+        startsAt.getTime() !==
+          eventInstants(event, svc.durationMinutes, r.timezone).startsAt.getTime()
+      )
+        throw ApiError.conflict("event_conflict", "Offer must use the event arrival");
+    }
+    return event.startTime;
+  }
+  if (offered)
+    throw ApiError.conflict(
+      "event_conflict",
+      "Ordinary waitlist entries cannot receive event offers",
+    );
+  return entry.preferredTime;
+}
+
 import {
   type BookingWithRelations,
   createBooking,
@@ -243,6 +296,13 @@ export async function joinWaitlist(
     throw ApiError.badRequest("contact_required", "An email address or phone number is required");
 
   const created = await ctx.db.transaction(async (tx) => {
+    await lockRestaurantCalendar(tx, r.id);
+    await assertWaitlistService(tx, r.id, p.serviceId ?? null);
+    const preferredTime = await validateEventWaitlist(tx, r, {
+      serviceId: p.serviceId ?? null,
+      serviceDate: p.serviceDate,
+      preferredTime: p.preferredTime ?? null,
+    });
     const cust = await upsertCustomer(tx, r.id, p.guest, phone, p.marketingConsent);
     const [row] = await tx
       .insert(waitlistEntry)
@@ -252,7 +312,7 @@ export async function joinWaitlist(
         serviceId: p.serviceId ?? null,
         serviceDate: p.serviceDate,
         partySize: p.partySize,
-        preferredTime: p.preferredTime ?? null,
+        preferredTime,
         notes: p.notes ?? null,
         locale: p.guest.locale ?? cust.locale ?? r.locale,
         source: p.source,
@@ -316,6 +376,10 @@ export async function offerEntry(
   const expiresAt = new Date(ctx.now().getTime() + policy.waitlistOfferMinutes * 60_000);
 
   await ctx.db.transaction(async (tx) => {
+    await lockRestaurantCalendar(tx, r.id);
+    await assertWaitlistService(tx, r.id, p.serviceId);
+    const [current] = await tx.select().from(restaurant).where(eq(restaurant.id, r.id)).limit(1);
+    if (!current) throw ApiError.notFound("Restaurant");
     const [row] = await tx
       .select()
       .from(waitlistEntry)
@@ -323,6 +387,7 @@ export async function offerEntry(
       .for("update");
     if (!row) throw ApiError.notFound("Waitlist entry");
     assertOpen(row);
+    await validateEventWaitlist(tx, current, row, p.serviceId, p.startsAt);
     await tx
       .update(waitlistEntry)
       .set({
@@ -389,6 +454,7 @@ export async function autoOffer(
     const loaded = await loadAvailabilityInput(ctx.db, ctx, r, {
       date: serviceDate,
       partySize: entry.partySize,
+      serviceId: entry.serviceId ?? undefined,
     });
     const slot = pickOfferSlot(computeAvailability(loaded.input).slots, {
       serviceId: entry.serviceId,
@@ -491,6 +557,7 @@ export async function bookEntry(
         .for("update");
       if (!row) throw ApiError.notFound("Waitlist entry");
       assertOpen(row);
+      await validateEventWaitlist(tx, r, row, p.serviceId, p.startsAt);
     },
     onCreated: async (tx, created) => {
       await tx

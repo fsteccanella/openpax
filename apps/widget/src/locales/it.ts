@@ -79,6 +79,7 @@ export const it = {
     room_closed: "Sala chiusa",
     party_too_large: "Gruppo troppo numeroso",
     party_too_small: "Gruppo troppo piccolo",
+    event_conflict: "Orario riservato a un evento speciale",
   },
   weekdays: ["Lu", "Ma", "Me", "Gi", "Ve", "Sa", "Do"],
   prevMonth: "Mese precedente",

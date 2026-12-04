@@ -13,6 +13,7 @@ import { operatorsModule } from "./operators/index.js";
 import { paymentsModule } from "./payments/index.js";
 import { restaurantsModule } from "./restaurants/index.js";
 import { setupModule } from "./setup/index.js";
+import { specialEventsModule } from "./special-events/index.js";
 import { tablesModule } from "./tables/index.js";
 import { teamModule } from "./team/index.js";
 import { waitlistModule } from "./waitlist/index.js";
@@ -21,6 +22,7 @@ import { widgetModule } from "./widget/index.js";
 /** Order matters only for route registration. */
 export const modules: OpenPaxModule[] = [
   restaurantsModule,
+  specialEventsModule,
   // before bookings and customers: its /export and /import paths would otherwise match their {id} routes
   csvModule,
   availabilityModule,

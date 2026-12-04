@@ -33,6 +33,7 @@
     "confirm": "Conferma",
     "actions": "Azioni",
     "meetings": "Appuntamenti chef",
+    "events": "Eventi",
     "onlineAlert": {
       "created": "Nuova prenotazione dal sito",
       "cancelled": "Prenotazione annullata dal cliente",
@@ -151,7 +152,8 @@
         "full": "completo",
         "not_a_slot": "orario non prenotabile",
         "no_table": "nessun tavolo libero",
-        "room_closed": "sala chiusa"
+        "room_closed": "sala chiusa",
+        "event_conflict": "orario occupato da un evento speciale"
       },
       "slotUnavailable": "Quell'orario non è disponibile: {{reason}}.",
       "noChanges": "Nessuna modifica.",
@@ -1224,5 +1226,38 @@
     "afterEvent": "L'appuntamento deve essere prima dell'evento. Scegli un giorno prima.",
     "prevMonth": "Mese prima",
     "nextMonth": "Mese dopo"
+  },
+  "events": {
+    "title": "Eventi speciali",
+    "description": "Occasioni speciali con un unico orario di arrivo.",
+    "add": "Crea evento",
+    "edit": "Modifica evento",
+    "empty": "Nessun evento ancora",
+    "emptyHint": "Crea un evento per aprire le prenotazioni per una serata speciale.",
+    "name": "Nome evento",
+    "slug": "Indirizzo breve",
+    "slugImmutable": "L’indirizzo non si può cambiare dopo la creazione.",
+    "baseService": "Servizio di riferimento",
+    "selectService": "Scegli un servizio",
+    "inheritance": "L’evento usa i limiti del servizio e le impostazioni del ristorante per conferme, pagamenti e lista d’attesa.",
+    "date": "Data",
+    "startTime": "Ora di inizio",
+    "duration": "Durata (minuti)",
+    "durationHint": "Da 15 a 600 minuti, a intervalli di 15.",
+    "descriptionField": "Descrizione",
+    "published": "Pubblicato",
+    "draft": "Bozza",
+    "past": "Passato",
+    "publish": "Pubblica",
+    "unpublish": "Rimetti in bozza",
+    "copyLink": "Copia link",
+    "copied": "Link copiato",
+    "deleteHint": "L’evento si può eliminare solo se non ha prenotazioni o richieste in lista d’attesa.",
+    "errors": {
+      "event_conflict": "L’orario si sovrappone a un’altra prenotazione o a un evento pubblicato.",
+      "event_in_use": "L’evento ha prenotazioni o richieste in lista d’attesa: non è possibile modificarne orario, servizio o stato, né eliminarlo.",
+      "event_owned_service": "Questo servizio appartiene a un evento e non può essere gestito da qui.",
+      "slug_taken": "Questo indirizzo è già in uso. Scegline un altro."
+    }
   }
 }

@@ -32,6 +32,7 @@ import type {
   ScheduleExceptionDto,
   ServiceDto,
   SetupStatusDto,
+  SpecialEventDto,
   TableDto,
   TeamDto,
   WaitlistEntryDto,
@@ -59,6 +60,12 @@ export const servicesQuery = (id: string) =>
   queryOptions({
     queryKey: ["restaurant", id, "services"],
     queryFn: () => api.get<ServiceDto[]>(`/api/v1/restaurants/${id}/services`),
+  });
+
+export const specialEventsQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["restaurant", id, "events"],
+    queryFn: () => api.get<SpecialEventDto[]>(`/api/v1/restaurants/${id}/events`),
   });
 
 export const areasQuery = (id: string) =>

@@ -6,7 +6,9 @@ import {
   type BookingLoad,
   type CapacityRuleDef,
   computeAvailability,
+  exceptionForService,
   type LocalDate,
+  localToInstant,
   type RoomDef,
   resolveServiceWindows,
   type ScheduleExceptionDef,
@@ -25,11 +27,13 @@ import {
   diningTable,
   scheduleException,
   service,
+  specialEvent,
 } from "@openpax/db";
 import type { AvailabilityResponse, MonthAvailabilityResponse } from "@openpax/shared";
-import { and, asc, eq, gte, inArray, lt, lte } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, lt, lte } from "drizzle-orm";
 import type { AppContext, RestaurantRow } from "../../context.js";
 import { ApiError } from "../../lib/errors.js";
+import { eventInstants } from "../special-events/index.js";
 
 export type ServiceRow = typeof service.$inferSelect;
 
@@ -85,6 +89,7 @@ export interface LoadParams {
    * capacity (pacing, rooms, tables, closures) applies as usual.
    */
   staff?: boolean;
+  serviceId?: string;
 }
 
 /** What replaces the online booking rules when staff book: only capacity counts. */
@@ -108,6 +113,22 @@ export async function loadAvailabilityInput(
     .select()
     .from(service)
     .where(and(eq(service.restaurantId, r.id), eq(service.active, true)));
+  const eventRows = await db.select().from(specialEvent).where(eq(specialEvent.restaurantId, r.id));
+  const eventServiceIds = eventRows.map((e) => e.serviceId);
+  const publishedEvents = eventRows.filter((e) => e.published);
+  const ordinaryServices = services.filter((s) => !eventServiceIds.includes(s.id));
+  const eventsToday = publishedEvents.filter((e) => e.date === params.date);
+  const selectedServices = params.serviceId
+    ? services.filter(
+        (s) =>
+          s.id === params.serviceId &&
+          (!eventServiceIds.includes(s.id) || eventsToday.some((e) => e.serviceId === s.id)),
+      )
+    : params.staff
+      ? services.filter(
+          (s) => !eventServiceIds.includes(s.id) || eventsToday.some((e) => e.serviceId === s.id),
+        )
+      : ordinaryServices;
   const exceptions = await db
     .select()
     .from(scheduleException)
@@ -122,6 +143,8 @@ export async function loadAvailabilityInput(
     .select()
     .from(capacityRule)
     .where(and(eq(capacityRule.restaurantId, r.id), eq(capacityRule.active, true)));
+  const startEnvelope = localToInstant(params.date, 0, r.timezone);
+  const endEnvelope = localToInstant(params.date, 3 * 1440, r.timezone);
   const [policy] = await db
     .select()
     .from(bookingPolicy)
@@ -140,8 +163,8 @@ export async function loadAvailabilityInput(
     .where(
       and(
         eq(booking.restaurantId, r.id),
-        gte(booking.serviceDate, addDaysToLocalDate(params.date, -1)),
-        lte(booking.serviceDate, addDaysToLocalDate(params.date, 1)),
+        lt(booking.startsAt, endEnvelope),
+        gt(booking.endsAt, startEnvelope),
         inArray(booking.status, [...ACTIVE_BOOKING_STATUSES]),
       ),
     );
@@ -170,8 +193,8 @@ export async function loadAvailabilityInput(
           .where(
             and(
               eq(booking.restaurantId, r.id),
-              gte(booking.serviceDate, addDaysToLocalDate(params.date, -1)),
-              lte(booking.serviceDate, addDaysToLocalDate(params.date, 1)),
+              lt(booking.startsAt, endEnvelope),
+              gt(booking.endsAt, startEnvelope),
               inArray(booking.status, [...ACTIVE_BOOKING_STATUSES]),
             ),
           );
@@ -186,37 +209,107 @@ export async function loadAvailabilityInput(
       partySize: b.partySize,
     }));
 
+  const exceptionDefs = exceptions.map(
+    (e): ScheduleExceptionDef => ({
+      serviceId: e.serviceId,
+      date: e.date,
+      endDate: e.endDate,
+      closed: e.closed,
+      windows: e.windows,
+    }),
+  );
+  const projectedEvents = eventsToday.flatMap((e) => {
+    const dedicated = selectedServices.find((s) => s.id === e.serviceId);
+    const base = services.find((s) => s.id === e.baseServiceId);
+    if (!dedicated || !base) return [];
+    const closure = exceptionForService(base.id, params.date, exceptionDefs);
+    if (closure?.closed) return [];
+    return [
+      {
+        dedicated,
+        base,
+        event: e,
+        exception: {
+          serviceId: dedicated.id,
+          date: e.date,
+          endDate: e.date,
+          closed: false,
+          windows: [{ start: e.startTime, end: e.startTime }],
+        } satisfies ScheduleExceptionDef,
+      },
+    ];
+  });
+  const effectiveServices = selectedServices
+    .filter(
+      (s) =>
+        !eventServiceIds.includes(s.id) || projectedEvents.some((e) => e.dedicated.id === s.id),
+    )
+    .map((s) => {
+      const event = projectedEvents.find((e) => e.dedicated.id === s.id);
+      return event
+        ? {
+            ...serviceToDef(s),
+            active: event.base.active,
+            slotIntervalMinutes: event.base.slotIntervalMinutes,
+            maxCoversPerSlot: event.base.maxCoversPerSlot,
+            maxBookingsPerSlot: event.base.maxBookingsPerSlot,
+            minPartySize: event.base.minPartySize,
+            maxPartySize: event.base.maxPartySize,
+          }
+        : serviceToDef(s);
+    });
   const input: AvailabilityInput = {
     timezone: r.timezone,
     date: params.date,
     partySize: params.partySize,
     now: params.now ?? ctx.now(),
     areaId: params.areaId ?? null,
-    services: services.map(serviceToDef),
-    exceptions: exceptions.map(
-      (e): ScheduleExceptionDef => ({
-        serviceId: e.serviceId,
-        date: e.date,
-        endDate: e.endDate,
-        closed: e.closed,
-        windows: e.windows,
-      }),
-    ),
-    capacityRules: rules.map(
-      (c): CapacityRuleDef => ({
-        id: c.id,
-        serviceId: c.serviceId,
-        areaId: c.areaId,
-        weekday: c.weekday as CapacityRuleDef["weekday"],
-        date: c.date,
-        endDate: c.endDate,
-        startTime: c.startTime,
-        endTime: c.endTime,
-        maxCovers: c.maxCovers,
-        maxBookings: c.maxBookings,
-        maxPartySize: c.maxPartySize,
-      }),
-    ),
+    services: effectiveServices,
+    exceptions: [...exceptionDefs, ...projectedEvents.map((e) => e.exception)],
+    capacityRules: [
+      ...rules.map(
+        (c): CapacityRuleDef => ({
+          id: c.id,
+          serviceId: c.serviceId,
+          areaId: c.areaId,
+          weekday: c.weekday as CapacityRuleDef["weekday"],
+          date: c.date,
+          endDate: c.endDate,
+          startTime: c.startTime,
+          endTime: c.endTime,
+          maxCovers: c.maxCovers,
+          maxBookings: c.maxBookings,
+          maxPartySize: c.maxPartySize,
+        }),
+      ),
+      ...projectedEvents.flatMap((e) =>
+        rules
+          .filter((rule) => rule.serviceId === e.base.id)
+          .map(
+            (rule): CapacityRuleDef => ({
+              id: rule.id,
+              serviceId: e.dedicated.id,
+              areaId: rule.areaId,
+              weekday: rule.weekday as CapacityRuleDef["weekday"],
+              date: rule.date,
+              endDate: rule.endDate,
+              startTime: rule.startTime,
+              endTime: rule.endTime,
+              maxCovers: rule.maxCovers,
+              maxBookings: rule.maxBookings,
+              maxPartySize: rule.maxPartySize,
+            }),
+          ),
+      ),
+    ],
+    eventIntervals: publishedEvents
+      .map((e) => {
+        const dedicated = services.find((s) => s.id === e.serviceId);
+        return dedicated
+          ? { serviceId: e.serviceId, ...eventInstants(e, dedicated.durationMinutes, r.timezone) }
+          : null;
+      })
+      .filter((e): e is NonNullable<typeof e> => e !== null),
     policy: params.staff
       ? STAFF_POLICY
       : {
@@ -241,7 +334,11 @@ export async function loadAvailabilityInput(
         }
       : {}),
   };
-  return { input, services, tables };
+  return {
+    input,
+    services: selectedServices.filter((s) => effectiveServices.some((x) => x.id === s.id)),
+    tables,
+  };
 }
 
 export function toAvailabilityResponse(
@@ -292,7 +389,7 @@ export async function getMonthAvailability(
   const first: LocalDate = `${month}-01`;
   const [y, m] = month.split("-").map(Number);
   const nextMonth: LocalDate = `${String(m === 12 ? (y ?? 0) + 1 : y).padStart(4, "0")}-${String(m === 12 ? 1 : (m ?? 0) + 1).padStart(2, "0")}-01`;
-  const [services, exceptions] = await Promise.all([
+  const [services, exceptions, events] = await Promise.all([
     ctx.db
       .select()
       .from(service)
@@ -307,8 +404,12 @@ export async function getMonthAvailability(
           gte(scheduleException.endDate, first),
         ),
       ),
+    ctx.db
+      .select({ serviceId: specialEvent.serviceId })
+      .from(specialEvent)
+      .where(eq(specialEvent.restaurantId, r.id)),
   ]);
-  const defs = services.map(serviceToDef);
+  const defs = services.filter((s) => !events.some((e) => e.serviceId === s.id)).map(serviceToDef);
   const exDefs = exceptions.map(
     (e): ScheduleExceptionDef => ({
       serviceId: e.serviceId,

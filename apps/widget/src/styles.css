@@ -432,6 +432,28 @@ button:disabled {
   align-items: center;
   gap: 12px;
 }
+
+.openpax .special-event-intro {
+  margin: 0 0 1rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid color-mix(in srgb, var(--openpax-primary) 24%, #e7e5e4);
+  border-radius: 1rem;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--openpax-primary) 8%, white),
+    white 72%
+  );
+  color: #44403c;
+  line-height: 1.6;
+}
+.openpax .special-event-intro p {
+  margin: 0;
+}
+.openpax .special-event-intro .special-event-when {
+  margin-top: 0.55rem;
+  color: #292524;
+  font-weight: 700;
+}
 .openpax.hosted .summary-bar {
   margin: 20px -24px -28px;
   padding-left: 24px;

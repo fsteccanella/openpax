@@ -22,6 +22,11 @@ export async function lockServiceDates(tx: DbOrTx, restaurantId: string, dates: 
   }
 }
 
+/** Serialise calendar mutations across dates, including overnight visits. Acquire before row/date locks. */
+export async function lockRestaurantCalendar(tx: DbOrTx, restaurantId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${restaurantId}), 0)`);
+}
+
 /** One guest-book entry per email or phone, even when the same guest books twice at once. */
 export async function lockGuestIdentities(tx: DbOrTx, restaurantId: string, keys: string[]) {
   for (const key of [...new Set(keys)].sort()) {

@@ -126,6 +126,8 @@ export interface AvailabilityInput {
   capacityRules: CapacityRuleDef[];
   policy: BookingPolicyDef;
   existingBookings: BookingLoad[];
+  /** Published event intervals are independent of the selected service list. */
+  eventIntervals?: { serviceId: string; startsAt: Date; endsAt: Date }[];
 }
 
 export type UnavailableReason =
@@ -139,7 +141,8 @@ export type UnavailableReason =
   | "full"
   | "no_table"
   | "room_closed"
-  | "not_a_slot";
+  | "not_a_slot"
+  | "event_conflict";
 
 export interface Slot {
   serviceId: string;

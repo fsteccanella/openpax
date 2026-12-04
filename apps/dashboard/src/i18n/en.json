@@ -33,6 +33,7 @@
     "confirm": "Confirm",
     "actions": "Actions",
     "meetings": "Chef meetings",
+    "events": "Events",
     "onlineAlert": {
       "created": "New booking from the website",
       "cancelled": "Booking cancelled by the guest",
@@ -151,7 +152,8 @@
         "full": "full",
         "not_a_slot": "not a bookable time",
         "no_table": "no free table",
-        "room_closed": "room closed"
+        "room_closed": "room closed",
+        "event_conflict": "time reserved for a special event"
       },
       "slotUnavailable": "That time is not available: {{reason}}.",
       "noChanges": "Nothing changed.",
@@ -1224,5 +1226,38 @@
     "afterEvent": "The meeting must be before the event. Pick an earlier day.",
     "prevMonth": "Previous month",
     "nextMonth": "Next month"
+  },
+  "events": {
+    "title": "Special events",
+    "description": "Special occasions with a single arrival time.",
+    "add": "Create event",
+    "edit": "Edit event",
+    "empty": "No events yet",
+    "emptyHint": "Create an event to open bookings for a special evening.",
+    "name": "Event name",
+    "slug": "Short address",
+    "slugImmutable": "The address cannot be changed after creation.",
+    "baseService": "Reference service",
+    "selectService": "Choose a service",
+    "inheritance": "The event uses the service limits and the restaurant settings for confirmations, payments and the waitlist.",
+    "date": "Date",
+    "startTime": "Start time",
+    "duration": "Duration (minutes)",
+    "durationHint": "15 to 600 minutes, in 15-minute steps.",
+    "descriptionField": "Description",
+    "published": "Published",
+    "draft": "Draft",
+    "past": "Past",
+    "publish": "Publish",
+    "unpublish": "Move to draft",
+    "copyLink": "Copy link",
+    "copied": "Link copied",
+    "deleteHint": "An event can only be deleted if it has no bookings or waitlist requests.",
+    "errors": {
+      "event_conflict": "This time overlaps another booking or a published event.",
+      "event_in_use": "This event has bookings or waitlist requests. Its time, service or status cannot be changed, and it cannot be deleted.",
+      "event_owned_service": "This service belongs to an event and cannot be managed here.",
+      "slug_taken": "This address is already in use. Choose another."
+    }
   }
 }

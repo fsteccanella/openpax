@@ -2,6 +2,7 @@ import type {
   AvailabilityResponse,
   AvailabilitySlotDto,
   PublicBookingDto,
+  PublicSpecialEventDto,
   PublicWaitlistEntryDto,
   PublicWidgetConfigDto,
 } from "@openpax/shared";
@@ -14,6 +15,8 @@ export type Step = "when" | "details" | "done" | "waitlist" | "waitlist_done";
 
 export const slug = signal<string>("");
 export const config = signal<PublicWidgetConfigDto | null>(null);
+export const specialEvent = signal<PublicSpecialEventDto | null>(null);
+export const eventServiceId = signal<string | null>(null);
 export const loadError = signal<string | null>(null);
 
 export const step = signal<Step>("when");
@@ -55,6 +58,8 @@ export const selectedServiceName = computed(() => {
 
 export async function loadConfig(value: string, lang?: string | null) {
   slug.value = value;
+  specialEvent.value = null;
+  eventServiceId.value = null;
   try {
     const cfg = await api.config(value);
     config.value = cfg;
@@ -65,6 +70,31 @@ export async function loadConfig(value: string, lang?: string | null) {
     // start on the first day that can be booked: today when open, otherwise the
     // next open day (a guest landing on the closing day should not see "Closed")
     date.value = (await firstOpenDate(t, addDays(t, cfg.policy.maxAdvanceDays))) ?? t;
+    await loadSlots();
+  } catch (error) {
+    loadError.value =
+      error instanceof ApiRequestError && error.status === 404
+        ? "errors.notFound"
+        : "errors.generic";
+  }
+}
+
+export async function loadSpecialEvent(value: string, eventSlug: string, lang?: string | null) {
+  slug.value = value;
+  loadError.value = null;
+  try {
+    const response = await api.specialEvent(value, eventSlug);
+    specialEvent.value = response.event;
+    config.value = response.config;
+    eventServiceId.value = response.event.serviceId;
+    setLocale(lang ?? response.config.widget.defaultLocale);
+    partySize.value = Math.max(
+      response.config.policy.minPartySize,
+      Math.min(2, response.config.policy.maxPartySize),
+    );
+    date.value = response.event.date;
+    availability.value = null;
+    step.value = "when";
     await loadSlots();
   } catch (error) {
     loadError.value =
@@ -102,7 +132,12 @@ export async function loadSlots() {
   loadingSlots.value = true;
   selectedSlot.value = null;
   try {
-    availability.value = await api.availability(slug.value, date.value, partySize.value);
+    availability.value = await api.availability(
+      slug.value,
+      date.value,
+      partySize.value,
+      eventServiceId.value ?? undefined,
+    );
   } catch {
     availability.value = null;
   } finally {

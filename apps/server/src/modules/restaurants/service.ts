@@ -1,13 +1,17 @@
 import { sortServices } from "@openpax/core";
 import {
   area,
+  booking,
   bookingPolicy,
   capacityRule,
+  type DbOrTx,
   member,
   organization,
   restaurant,
   scheduleException,
   service,
+  specialEvent,
+  waitlistEntry,
   widgetConfig,
 } from "@openpax/db";
 import type {
@@ -28,14 +32,21 @@ import type {
   UpsertServiceInput,
   WidgetConfigDto,
 } from "@openpax/shared";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { RoleName } from "../../auth/access.js";
 import { roles } from "../../auth/access.js";
 import type { Actor, AppContext, RestaurantRow } from "../../context.js";
 import { emitEvent } from "../../events/outbox.js";
 import { writeAudit } from "../../lib/audit.js";
 import { ApiError } from "../../lib/errors.js";
+import { lockRestaurantCalendar } from "../../lib/locks.js";
 import { slugify } from "../../lib/slug.js";
+import { eventForService } from "../special-events/index.js";
+
+async function assertNotEventService(db: DbOrTx, restaurantId: string, serviceId: string | null) {
+  if (serviceId && (await eventForService(db, restaurantId, serviceId)))
+    throw ApiError.conflict("event_owned_service", "Configure this service through its event");
+}
 
 // ---------- DTO mappers
 
@@ -333,36 +344,85 @@ export async function updateRestaurant(
       .limit(1);
     if (hit) throw ApiError.conflict("slug_taken", "That URL slug is already in use");
   }
-  const [row] = await ctx.db
-    .update(restaurant)
-    .set({
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.slug !== undefined ? { slug: input.slug } : {}),
-      ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
-      ...(input.locale !== undefined ? { locale: input.locale } : {}),
-      ...(input.currency !== undefined ? { currency: input.currency } : {}),
-      ...(input.address !== undefined ? { address: input.address } : {}),
-      ...(input.phone !== undefined ? { phone: input.phone } : {}),
-      ...(input.email !== undefined ? { email: input.email } : {}),
-    })
-    .where(eq(restaurant.id, r.id))
-    .returning();
-  if (!row) throw ApiError.notFound("Restaurant");
-  await writeAudit(ctx.db, {
-    restaurantId: r.id,
-    actor,
-    action: "restaurant.updated",
-    entityType: "restaurant",
-    entityId: r.id,
-    data: input,
+  const update = async (db: DbOrTx) => {
+    const [row] = await db
+      .update(restaurant)
+      .set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.slug !== undefined ? { slug: input.slug } : {}),
+        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+        ...(input.locale !== undefined ? { locale: input.locale } : {}),
+        ...(input.currency !== undefined ? { currency: input.currency } : {}),
+        ...(input.address !== undefined ? { address: input.address } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone } : {}),
+        ...(input.email !== undefined ? { email: input.email } : {}),
+      })
+      .where(eq(restaurant.id, r.id))
+      .returning();
+    if (!row) throw ApiError.notFound("Restaurant");
+    await writeAudit(db, {
+      restaurantId: r.id,
+      actor,
+      action: "restaurant.updated",
+      entityType: "restaurant",
+      entityId: r.id,
+      data: input,
+    });
+    return toRestaurantDto(row);
+  };
+  if (input.timezone === undefined) return update(ctx.db);
+  return ctx.db.transaction(async (tx) => {
+    await lockRestaurantCalendar(tx, r.id);
+    const [current] = await tx
+      .select({ timezone: restaurant.timezone })
+      .from(restaurant)
+      .where(eq(restaurant.id, r.id))
+      .limit(1);
+    if (!current) throw ApiError.notFound("Restaurant");
+    if (input.timezone !== current.timezone) {
+      const eventRows = await tx
+        .select()
+        .from(specialEvent)
+        .where(eq(specialEvent.restaurantId, r.id));
+      for (const event of eventRows) {
+        const [usedBooking] = await tx
+          .select({ id: booking.id })
+          .from(booking)
+          .where(eq(booking.serviceId, event.serviceId))
+          .limit(1);
+        const [usedWaitlist] = await tx
+          .select({ id: waitlistEntry.id })
+          .from(waitlistEntry)
+          .where(
+            or(
+              eq(waitlistEntry.serviceId, event.serviceId),
+              eq(waitlistEntry.offeredServiceId, event.serviceId),
+            ),
+          )
+          .limit(1);
+        if (event.published || usedBooking || usedWaitlist)
+          throw ApiError.conflict(
+            "event_in_use",
+            "Timezone cannot change while events are published or referenced",
+          );
+      }
+    }
+    return update(tx);
   });
-  return toRestaurantDto(row);
 }
 
 // ---------- services
 
 export async function listServices(ctx: AppContext, restaurantId: string): Promise<ServiceDto[]> {
-  const rows = await ctx.db.select().from(service).where(eq(service.restaurantId, restaurantId));
+  const rows = await ctx.db
+    .select()
+    .from(service)
+    .where(
+      and(
+        eq(service.restaurantId, restaurantId),
+        sql`not exists (select 1 from special_event e where e.service_id = ${service.id})`,
+      ),
+    );
   // in the order of the day: lunch, aperitivo, dinner
   return sortServices(rows).map(toServiceDto);
 }
@@ -396,6 +456,7 @@ export async function updateService(
   input: UpsertServiceInput,
   actor: Actor,
 ): Promise<ServiceDto> {
+  await assertNotEventService(ctx.db, r.id, serviceId);
   const [row] = await ctx.db
     .update(service)
     .set(input)
@@ -419,6 +480,7 @@ export async function deleteService(
   serviceId: string,
   actor: Actor,
 ): Promise<void> {
+  await assertNotEventService(ctx.db, r.id, serviceId);
   const [row] = await ctx.db
     .delete(service)
     .where(and(eq(service.id, serviceId), eq(service.restaurantId, r.id)))
@@ -560,6 +622,7 @@ export async function createException(
   r: RestaurantRow,
   input: UpsertScheduleExceptionInput,
 ): Promise<ScheduleExceptionDto> {
+  await assertNotEventService(ctx.db, r.id, input.serviceId);
   const [row] = await ctx.db
     .insert(scheduleException)
     .values({ restaurantId: r.id, ...input, endDate: input.endDate ?? input.date })
@@ -573,6 +636,13 @@ export async function updateException(
   id: string,
   input: UpsertScheduleExceptionInput,
 ): Promise<ScheduleExceptionDto> {
+  await assertNotEventService(ctx.db, r.id, input.serviceId);
+  const [existing] = await ctx.db
+    .select({ serviceId: scheduleException.serviceId })
+    .from(scheduleException)
+    .where(and(eq(scheduleException.id, id), eq(scheduleException.restaurantId, r.id)))
+    .limit(1);
+  await assertNotEventService(ctx.db, r.id, existing?.serviceId ?? null);
   const [row] = await ctx.db
     .update(scheduleException)
     .set({ ...input, endDate: input.endDate ?? input.date })
@@ -609,6 +679,7 @@ export async function createCapacityRule(
   r: RestaurantRow,
   input: UpsertCapacityRuleInput,
 ): Promise<CapacityRuleDto> {
+  await assertNotEventService(ctx.db, r.id, input.serviceId);
   const [row] = await ctx.db
     .insert(capacityRule)
     .values({ restaurantId: r.id, ...input, endDate: input.date ? input.endDate : null })
@@ -622,6 +693,13 @@ export async function updateCapacityRule(
   id: string,
   input: UpsertCapacityRuleInput,
 ): Promise<CapacityRuleDto> {
+  await assertNotEventService(ctx.db, r.id, input.serviceId);
+  const [existing] = await ctx.db
+    .select({ serviceId: capacityRule.serviceId })
+    .from(capacityRule)
+    .where(and(eq(capacityRule.id, id), eq(capacityRule.restaurantId, r.id)))
+    .limit(1);
+  await assertNotEventService(ctx.db, r.id, existing?.serviceId ?? null);
   const [row] = await ctx.db
     .update(capacityRule)
     .set({ ...input, endDate: input.date ? input.endDate : null })

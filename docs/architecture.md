@@ -110,6 +110,17 @@ no history; the dashboard prefers it for occupancy. Every report also carries
 the same totals for the previous period of equal length, party-size and
 lead-time distributions, and can be downloaded as CSV).
 
+### Special events
+
+Special events use one `special_event` metadata row and one dedicated normal
+service (migration `0017`); event name and duration belong to that service.
+Availability inherits live pacing, party limits, capacity rules and closures
+from the ordinary base service. A published event excludes overlapping
+ordinary visits across its full interval, including overnight, whether or
+not the event has bookings. Booking, event, waitlist and timezone calendar
+mutations share a per-restaurant transaction advisory guard before row/date
+locks; bookings, payments and confirmations reuse their existing lifecycle.
+
 ### Tables and the floor plan
 
 `dining_table` rows (name, room, min/max guests, shape, position on a

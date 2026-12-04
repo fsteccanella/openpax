@@ -4,6 +4,27 @@ import { assertSlotBookable, computeAvailability } from "../compute-availability
 import { at, baseInput, booking, dinner, everyDay, FRIDAY, late, lunch } from "./fixtures.js";
 
 describe("computeAvailability", () => {
+  it("blocks an ordinary visit throughout a published event, but allows exact boundaries", () => {
+    const result = computeAvailability(
+      baseInput({
+        services: [{ ...dinner, durationMinutes: 60 }],
+        eventIntervals: [
+          {
+            serviceId: "event",
+            startsAt: at(FRIDAY, "20:00"),
+            endsAt: at(FRIDAY, "21:00"),
+          },
+        ],
+      }),
+    );
+    const byTime = Object.fromEntries(
+      result.slots.map((slot) => [slot.startLocal, slot.reason ?? "ok"]),
+    );
+    expect(byTime["19:00"]).toBe("ok");
+    expect(byTime["19:30"]).toBe("event_conflict");
+    expect(byTime["20:00"]).toBe("event_conflict");
+    expect(byTime["21:00"]).toBe("ok");
+  });
   it("lists every slot of every open service, sorted by time", () => {
     const result = computeAvailability(baseInput());
     expect(result.closed).toBe(false);

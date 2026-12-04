@@ -3,6 +3,7 @@ import type {
   MonthAvailabilityResponse,
   PublicBookingDto,
   PublicFeedbackDto,
+  PublicSpecialEventResponse,
   PublicWaitlistEntryDto,
   PublicWidgetConfigDto,
 } from "@openpax/shared";
@@ -55,13 +56,17 @@ export const api = {
     request<PublicWidgetConfigDto>(
       `/api/public/v1/restaurants/${encodeURIComponent(slug)}/widget-config`,
     ),
+  specialEvent: (slug: string, eventSlug: string) =>
+    request<PublicSpecialEventResponse>(
+      `/api/public/v1/restaurants/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventSlug)}`,
+    ),
   month: (slug: string, month: string) =>
     request<MonthAvailabilityResponse>(
       `/api/public/v1/restaurants/${encodeURIComponent(slug)}/availability/month?month=${month}`,
     ),
-  availability: (slug: string, date: string, partySize: number) =>
+  availability: (slug: string, date: string, partySize: number, serviceId?: string) =>
     request<AvailabilityResponse>(
-      `/api/public/v1/restaurants/${encodeURIComponent(slug)}/availability?date=${date}&partySize=${partySize}`,
+      `/api/public/v1/restaurants/${encodeURIComponent(slug)}/availability?date=${date}&partySize=${partySize}${serviceId ? `&serviceId=${encodeURIComponent(serviceId)}` : ""}`,
     ),
   book: (slug: string, body: unknown) =>
     request<PublicBookingDto>(`/api/public/v1/restaurants/${encodeURIComponent(slug)}/bookings`, {
